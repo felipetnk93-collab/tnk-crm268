@@ -2287,6 +2287,7 @@ function renderPedidos(){
       <button class="btn primary" id="add-pedido-btn">${ICON.plus} Novo</button>
       <button class="btn ghost" id="pedido-voz-btn">🎤 Pedido por voz</button>
       <button class="btn ghost" id="fechamento-dia-btn">${ICON.money} Fechamento do dia</button>
+      <button class="btn ghost" id="folha-a4-btn">${ICON.print} Folha A4</button>
       <button class="btn ghost" id="foto-caderno-btn">📷 Ler caderno</button>
       ${filtered.length>0 ? `<button class="btn ghost" id="print-list-btn">${ICON.print} Imprimir</button><button class="btn ghost" id="print-list-pick-btn">${ICON.checklist} Separar</button>` : ''}
     </div>
@@ -3278,6 +3279,89 @@ function escapeHtml(s){
 function escapeAttr(s){ return escapeHtml(s); }
 
 // ---------- MODALS ----------
+
+// ---------- FOLHA A4: cola mensagens do WhatsApp e imprime em impressora comum ----------
+let folhaA4Config = { texto:'', titulo:'', fonte:'grande', colunas:'1', limpar:true };
+async function carregarFolhaA4(){
+  try{ const f = await safeGet('ceasa_folha_a4'); if(f) folhaA4Config = Object.assign(folhaA4Config, f); }catch(e){}
+}
+function limparMensagensWhatsapp(texto){
+  // tira "[10:15, 10/12/2026] " e "10/12/2026 10:15 - " do começo de cada mensagem
+  return texto.split('\n').map(l=>{
+    return l
+      .replace(/^\s*\[\d{1,2}[:.]\d{2}(?::\d{2})?,?\s*\d{1,2}\/\d{1,2}\/\d{2,4}\]\s*/, '')
+      .replace(/^\s*\d{1,2}\/\d{1,2}\/\d{2,4}[, ]+\d{1,2}[:.]\d{2}(?::\d{2})?\s*[-–]\s*/, '')
+      .replace(/^\s*\d{1,2}[:.]\d{2}\s*[-–]\s*(?=[^:]{1,40}:)/, '');
+  }).filter(l=>!/^\s*(<mídia oculta>|<Mídia omitida>|mensagem apagada|Você apagou esta mensagem|As mensagens e ligações são protegidas)/i.test(l)).join('\n');
+}
+function folhaA4Html(cfg){
+  let t = cfg.limpar ? limparMensagensWhatsapp(cfg.texto) : cfg.texto;
+  t = t.replace(/\n{3,}/g,'\n\n').trim();
+  const tamanhos = { normal:'13pt', grande:'16pt', enorme:'20pt' };
+  const hoje = fmtDate(new Date().toISOString().slice(0,10));
+  const titulo = (cfg.titulo||'').trim() || ('Pedidos - ' + hoje);
+  const corpo = escapeHtml(t).replace(/\n/g,'<br>');
+  return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${escapeHtml(titulo)}</title>
+<style>
+  @page{ size:A4; margin:14mm; }
+  *{ box-sizing:border-box; }
+  body{ font-family: Arial, Helvetica, sans-serif; color:#000; margin:0; }
+  h1{ font-size:18pt; margin:0 0 4mm; border-bottom:2px solid #000; padding-bottom:2mm; }
+  .texto{ font-size:${tamanhos[cfg.fonte]||'16pt'}; line-height:1.45; column-count:${cfg.colunas==='2'?2:1}; column-gap:10mm; }
+</style></head><body><h1>${escapeHtml(titulo)}</h1><div class="texto">${corpo}</div></body></html>`;
+}
+function imprimirFolhaA4(cfg){
+  const iframe = document.createElement('iframe');
+  iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+  document.body.appendChild(iframe);
+  const doc = iframe.contentWindow.document;
+  doc.open(); doc.write(folhaA4Html(cfg)); doc.close();
+  setTimeout(()=>{
+    try{ iframe.contentWindow.focus(); iframe.contentWindow.print(); }catch(e){ showToast('Não consegui abrir a impressão.'); }
+    setTimeout(()=>{ iframe.remove(); }, 60000);
+  }, 300);
+}
+async function abrirFolhaA4(){
+  await carregarFolhaA4();
+  const c = folhaA4Config;
+  openModal(`
+    <h3>Folha A4 - mensagens do grupo</h3>
+    <div class="field"><label>Título (opcional)</label><input id="a4-titulo" maxlength="60" value="${escapeAttr(c.titulo)}" placeholder="Pedidos - ${fmtDate(new Date().toISOString().slice(0,10))}"></div>
+    <div class="field"><label>Cole aqui as mensagens do grupo</label>
+      <textarea id="a4-texto" rows="9" style="width:100%;font-size:14px;" placeholder="Copie as mensagens no WhatsApp e cole aqui...">${escapeHtml(c.texto)}</textarea></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+      <div class="field" style="flex:1;min-width:130px;"><label>Letra</label>
+        <select id="a4-fonte"><option value="normal">Normal</option><option value="grande">Grande</option><option value="enorme">Bem grande</option></select></div>
+      <div class="field" style="flex:1;min-width:130px;"><label>Colunas</label>
+        <select id="a4-colunas"><option value="1">1 coluna</option><option value="2">2 colunas</option></select></div>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:12px;">
+      <input type="checkbox" id="a4-limpar" ${c.limpar?'checked':''}> Tirar data e hora das mensagens
+    </label>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="a4-limpar-btn">Limpar texto</button>
+      <button type="button" class="btn ghost" id="cancel-modal">Fechar</button>
+      <button type="button" class="btn primary" id="a4-imprimir-btn">${ICON.print} Imprimir A4</button>
+    </div>`);
+  document.getElementById('a4-fonte').value = c.fonte;
+  document.getElementById('a4-colunas').value = c.colunas;
+  const ler = ()=>({
+    titulo: document.getElementById('a4-titulo').value,
+    texto: document.getElementById('a4-texto').value,
+    fonte: document.getElementById('a4-fonte').value,
+    colunas: document.getElementById('a4-colunas').value,
+    limpar: document.getElementById('a4-limpar').checked
+  });
+  const salvar = async ()=>{ folhaA4Config = ler(); await safeSet('ceasa_folha_a4', folhaA4Config); };
+  document.getElementById('cancel-modal').addEventListener('click', async ()=>{ await salvar(); closeModal(); });
+  document.getElementById('a4-limpar-btn').addEventListener('click', ()=>{ document.getElementById('a4-texto').value=''; });
+  document.getElementById('a4-imprimir-btn').addEventListener('click', async ()=>{
+    await salvar();
+    if(!folhaA4Config.texto.trim()){ showToast('Cole as mensagens primeiro.'); return; }
+    imprimirFolhaA4(folhaA4Config);
+  });
+}
+
 function openModal(html){
   document.getElementById('modal-body').innerHTML = html;
   document.getElementById('overlay').classList.add('open');
@@ -3624,6 +3708,8 @@ function attachContentEvents(){
   if(addPedido) addPedido.addEventListener('click', ()=>{ openModal(pedidoFormHTML(null)); bindPedidoForm(null); });
   const pedidoVozBtn = document.getElementById('pedido-voz-btn');
   if(pedidoVozBtn) pedidoVozBtn.addEventListener('click', ()=>{ openModal(pedidoVozModalHTML()); bindPedidoVozModal(); });
+  const folhaA4Btn = document.getElementById('folha-a4-btn');
+  if(folhaA4Btn) folhaA4Btn.addEventListener('click', abrirFolhaA4);
   const fechamentoDiaBtn = document.getElementById('fechamento-dia-btn');
   if(fechamentoDiaBtn) fechamentoDiaBtn.addEventListener('click', ()=>{ openModal(fechamentoDiaModalHTML()); bindFechamentoDiaModal(); });
   const fotoCadernoBtn = document.getElementById('foto-caderno-btn');
