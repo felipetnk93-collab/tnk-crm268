@@ -3607,7 +3607,7 @@ function bindRascunhoEvents(){
 }
 
 // ---------- FOLHA A4: cola mensagens do WhatsApp e imprime em impressora comum ----------
-let folhaA4Config = { texto:'', titulo:'', fonte:'media', colunas:'2', organizar:true, hora:false, pauta:true, brancas:1 };
+let folhaA4Config = { texto:'', titulo:'', fonte:'media', colunas:'2', organizar:true, hora:false, pauta:true, fim:10 };
 async function carregarFolhaA4(){
   try{ const f = await safeGet('ceasa_folha_a4'); if(f) folhaA4Config = Object.assign(folhaA4Config, f); }catch(e){}
 }
@@ -3652,12 +3652,14 @@ function folhaA4Html(cfg){
       const cab = m.comCabecalho
         ? `<div class="nome">${escapeHtml(primeira)}${cfg.hora && m.hora ? `<span class="hora">${escapeHtml(m.hora)}</span>` : ''}</div>`
         : `<div class="item">${escapeHtml(primeira)}</div>`;
-      const brancas = Math.max(0, Math.min(5, Number(cfg.brancas)||0));
+      const brancas = 0;
       return `<div class="msg">${cab}${resto.map(l=>`<div class="item">${escapeHtml(l)}</div>`).join('')}${'<div class="item">&nbsp;</div>'.repeat(brancas)}</div>`;
     }).join('');
   }else{
     corpo = `<div class="bruto">${escapeHtml(cfg.texto.trim()).replace(/\n/g,'<br>')}</div>`;
   }
+  const nFim = Math.max(0, Math.min(40, Number(cfg.fim)||0));
+  const fimHtml = nFim>0 ? `<div class="fim"><div class="rotulo">Anotações</div>${'<div class="linha"></div>'.repeat(nFim)}</div>` : '';
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${escapeHtml(titulo)}</title>
 <style>
   @page{ size:A4; margin:10mm; }
@@ -3670,7 +3672,10 @@ function folhaA4Html(cfg){
   .hora{ font-weight:400; font-size:${Math.max(7,Math.round(px*0.65))}pt; color:#555; }
   .item{ padding:0 1mm 0 4mm; ${cfg.pauta?'border-bottom:0.3mm solid #9dbfe3;':''} }
   .bruto{ white-space:normal; }
-</style></head><body><h1>${escapeHtml(titulo)}</h1><div class="texto">${corpo}</div></body></html>`;
+  .fim{ margin-top:5mm; font-size:${px}pt; line-height:1.55; }
+  .fim .rotulo{ font-weight:700; padding:0 1mm; border-bottom:0.4mm solid #6f9fd0; }
+  .fim .linha{ height:1.55em; border-bottom:0.3mm solid #9dbfe3; }
+</style></head><body><h1>${escapeHtml(titulo)}</h1><div class="texto">${corpo}</div>${fimHtml}</body></html>`;
 }
 function imprimirFolhaA4(cfg){
   const iframe = document.createElement('iframe');
@@ -3698,8 +3703,8 @@ async function abrirFolhaA4(blocos){
       <div class="field" style="flex:1;min-width:130px;"><label>Colunas</label>
         <select id="a4-colunas"><option value="1">1 coluna</option><option value="2">2 colunas</option><option value="3">3 colunas</option></select></div>
     </div>
-    <div class="field"><label>Linhas em branco depois de cada pedido</label>
-      <select id="a4-brancas"><option value="0">Nenhuma</option><option value="1">1 linha</option><option value="2">2 linhas</option><option value="3">3 linhas</option></select></div>
+    <div class="field"><label>Linhas para rascunho no final da folha</label>
+      <select id="a4-fim"><option value="0">Nenhuma</option><option value="5">5 linhas</option><option value="10">10 linhas</option><option value="15">15 linhas</option><option value="20">20 linhas</option><option value="30">30 linhas</option></select></div>
     <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:8px;">
       <input type="checkbox" id="a4-organizar" ${c.organizar?'checked':''}> Organizar por cliente (tira data e o nome de quem enviou)
     </label>
@@ -3716,7 +3721,7 @@ async function abrirFolhaA4(blocos){
     </div>`);
   document.getElementById('a4-fonte').value = (c.fonte==='normal' ? 'media' : c.fonte);
   document.getElementById('a4-colunas').value = c.colunas;
-  document.getElementById('a4-brancas').value = String(c.brancas ?? 1);
+  document.getElementById('a4-fim').value = String(c.fim ?? 10);
   const ler = ()=>({
     titulo: document.getElementById('a4-titulo').value,
     texto: document.getElementById('a4-texto').value,
@@ -3725,7 +3730,7 @@ async function abrirFolhaA4(blocos){
     organizar: document.getElementById('a4-organizar').checked,
     hora: document.getElementById('a4-hora').checked,
     pauta: document.getElementById('a4-pauta').checked,
-    brancas: Number(document.getElementById('a4-brancas').value)
+    fim: Number(document.getElementById('a4-fim').value)
   });
   const salvar = async ()=>{ const novo = ler(); if(blocos) novo.texto = folhaA4Config.texto; folhaA4Config = novo; await safeSet('ceasa_folha_a4', folhaA4Config); };
   document.getElementById('cancel-modal').addEventListener('click', async ()=>{ await salvar(); closeModal(); });
@@ -5657,4 +5662,4 @@ async function startAppAfterAuth(){
 </body>
 </html>
 
-  
+        
