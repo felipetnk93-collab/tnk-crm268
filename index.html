@@ -3281,7 +3281,7 @@ function escapeAttr(s){ return escapeHtml(s); }
 // ---------- MODALS ----------
 
 // ---------- FOLHA A4: cola mensagens do WhatsApp e imprime em impressora comum ----------
-let folhaA4Config = { texto:'', titulo:'', fonte:'grande', colunas:'1', organizar:true, hora:false };
+let folhaA4Config = { texto:'', titulo:'', fonte:'media', colunas:'2', organizar:true, hora:false, pauta:true };
 async function carregarFolhaA4(){
   try{ const f = await safeGet('ceasa_folha_a4'); if(f) folhaA4Config = Object.assign(folhaA4Config, f); }catch(e){}
 }
@@ -3315,8 +3315,8 @@ function parseMensagensWhatsapp(texto){
   return msgs.filter(m=>m.linhas.length>0);
 }
 function folhaA4Html(cfg){
-  const tamanhos = { normal:13, grande:16, enorme:20 };
-  const px = tamanhos[cfg.fonte] || 16;
+  const tamanhos = { pequena:9, media:11, normal:11, grande:13.5, enorme:17 };
+  const px = tamanhos[cfg.fonte] || 11;
   const hoje = fmtDate(new Date().toISOString().slice(0,10));
   const titulo = (cfg.titulo||'').trim() || ('Pedidos - ' + hoje);
   let corpo = '';
@@ -3333,15 +3333,15 @@ function folhaA4Html(cfg){
   }
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${escapeHtml(titulo)}</title>
 <style>
-  @page{ size:A4; margin:14mm; }
+  @page{ size:A4; margin:10mm; }
   *{ box-sizing:border-box; }
   body{ font-family: Arial, Helvetica, sans-serif; color:#000; margin:0; }
-  h1{ font-size:18pt; margin:0 0 4mm; border-bottom:2px solid #000; padding-bottom:2mm; }
-  .texto{ font-size:${px}pt; line-height:1.35; column-count:${cfg.colunas==='2'?2:1}; column-gap:10mm; }
-  .msg{ break-inside:avoid; page-break-inside:avoid; border-bottom:1px solid #999; padding:2.2mm 0 2.6mm; }
-  .nome{ font-weight:700; font-size:${Math.round(px*1.1)}pt; display:flex; justify-content:space-between; gap:8px; }
-  .hora{ font-weight:400; font-size:${Math.max(9,Math.round(px*0.6))}pt; color:#555; }
-  .item{ padding-left:4mm; }
+  h1{ font-size:16pt; margin:0 0 3mm; border-bottom:2px solid #000; padding-bottom:1.5mm; }
+  .texto{ font-size:${px}pt; line-height:1.55; column-count:${cfg.colunas==='3'?3:(cfg.colunas==='2'?2:1)}; column-gap:8mm; column-rule:${cfg.pauta?'none':'none'}; }
+  .msg{ break-inside:avoid; page-break-inside:avoid; margin-bottom:2.2mm; }
+  .nome{ font-weight:700; display:flex; justify-content:space-between; gap:6px; padding:0 1mm; ${cfg.pauta?'border-bottom:0.4mm solid #6f9fd0;':'border-bottom:0.3mm solid #999;'} }
+  .hora{ font-weight:400; font-size:${Math.max(7,Math.round(px*0.65))}pt; color:#555; }
+  .item{ padding:0 1mm 0 4mm; ${cfg.pauta?'border-bottom:0.3mm solid #9dbfe3;':''} }
   .bruto{ white-space:normal; }
 </style></head><body><h1>${escapeHtml(titulo)}</h1><div class="texto">${corpo}</div></body></html>`;
 }
@@ -3366,12 +3366,15 @@ async function abrirFolhaA4(){
       <textarea id="a4-texto" rows="9" style="width:100%;font-size:14px;" placeholder="Copie as mensagens no WhatsApp e cole aqui...">${escapeHtml(c.texto)}</textarea></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
       <div class="field" style="flex:1;min-width:130px;"><label>Letra</label>
-        <select id="a4-fonte"><option value="normal">Normal</option><option value="grande">Grande</option><option value="enorme">Bem grande</option></select></div>
+        <select id="a4-fonte"><option value="pequena">Pequena (cabem mais pedidos)</option><option value="media">Média</option><option value="grande">Grande</option><option value="enorme">Bem grande</option></select></div>
       <div class="field" style="flex:1;min-width:130px;"><label>Colunas</label>
-        <select id="a4-colunas"><option value="1">1 coluna</option><option value="2">2 colunas</option></select></div>
+        <select id="a4-colunas"><option value="1">1 coluna</option><option value="2">2 colunas</option><option value="3">3 colunas</option></select></div>
     </div>
     <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:8px;">
       <input type="checkbox" id="a4-organizar" ${c.organizar?'checked':''}> Organizar por cliente (tira data e o nome de quem enviou)
+    </label>
+    <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:8px;">
+      <input type="checkbox" id="a4-pauta" ${c.pauta?'checked':''}> Linhas de caderno (pautado)
     </label>
     <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:12px;">
       <input type="checkbox" id="a4-hora" ${c.hora?'checked':''}> Mostrar a hora de cada mensagem
@@ -3381,7 +3384,7 @@ async function abrirFolhaA4(){
       <button type="button" class="btn ghost" id="cancel-modal">Fechar</button>
       <button type="button" class="btn primary" id="a4-imprimir-btn">${ICON.print} Imprimir A4</button>
     </div>`);
-  document.getElementById('a4-fonte').value = c.fonte;
+  document.getElementById('a4-fonte').value = (c.fonte==='normal' ? 'media' : c.fonte);
   document.getElementById('a4-colunas').value = c.colunas;
   const ler = ()=>({
     titulo: document.getElementById('a4-titulo').value,
@@ -3389,7 +3392,8 @@ async function abrirFolhaA4(){
     fonte: document.getElementById('a4-fonte').value,
     colunas: document.getElementById('a4-colunas').value,
     organizar: document.getElementById('a4-organizar').checked,
-    hora: document.getElementById('a4-hora').checked
+    hora: document.getElementById('a4-hora').checked,
+    pauta: document.getElementById('a4-pauta').checked
   });
   const salvar = async ()=>{ folhaA4Config = ler(); await safeSet('ceasa_folha_a4', folhaA4Config); };
   document.getElementById('cancel-modal').addEventListener('click', async ()=>{ await salvar(); closeModal(); });
