@@ -3647,7 +3647,13 @@ function folhaA4Html(cfg){
   const titulo = (cfg.titulo||'').trim() || ('Pedidos - ' + hoje);
   let corpo = '';
   if(cfg.blocos || cfg.organizar){
-    corpo = (cfg.blocos || parseMensagensWhatsapp(cfg.texto)).map(m=>{
+    const listaMsgs = (cfg.blocos || parseMensagensWhatsapp(cfg.texto)).slice();
+    // ordem alfabética pelo nome do cliente; mensagens sem nome vão para o fim
+    listaMsgs.sort((a,b)=>{
+      if(a.comCabecalho !== b.comCabecalho) return a.comCabecalho ? -1 : 1;
+      return normalizeSearch(a.linhas[0]||'').localeCompare(normalizeSearch(b.linhas[0]||''), 'pt-BR');
+    });
+    corpo = listaMsgs.map(m=>{
       const [primeira, ...resto] = m.linhas;
       const cab = m.comCabecalho
         ? `<div class="nome">${escapeHtml(primeira)}${cfg.hora && m.hora ? `<span class="hora">${escapeHtml(m.hora)}</span>` : ''}</div>`
@@ -3659,7 +3665,7 @@ function folhaA4Html(cfg){
     corpo = `<div class="bruto">${escapeHtml(cfg.texto.trim()).replace(/\n/g,'<br>')}</div>`;
   }
   const nFim = Math.max(0, Math.min(40, Number(cfg.fim)||0));
-  const fimHtml = nFim>0 ? `<div class="fim"><div class="rotulo">Anotações</div>${'<div class="linha"></div>'.repeat(nFim)}</div>` : '';
+  const fimHtml = nFim>0 ? `<div class="fim">${'<div class="linha"></div>'.repeat(nFim)}</div>` : '';
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>${escapeHtml(titulo)}</title>
 <style>
   @page{ size:A4; margin:10mm; }
@@ -3677,12 +3683,36 @@ function folhaA4Html(cfg){
   .fim .linha{ height:1.55em; border-bottom:0.3mm solid #9dbfe3; }
 </style></head><body><h1>${escapeHtml(titulo)}</h1><div class="texto">${corpo}</div>${fimHtml}</body></html>`;
 }
+// Gera o HTML final: as linhas de rascunho só entram se couberem na MESMA folha (nunca criam folha extra).
+function folhaA4HtmlFinal(cfg){
+  const desejadas = Math.max(0, Math.min(40, Number(cfg.fim)||0));
+  const semFim = Object.assign({}, cfg, { fim: 0 });
+  if(desejadas === 0) return folhaA4Html(semFim);
+  const iframe = document.createElement('iframe');
+  iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:190mm;height:277mm;border:0;visibility:hidden;';
+  document.body.appendChild(iframe);
+  let quantas = 0;
+  try{
+    const d = iframe.contentWindow.document;
+    d.open(); d.write(folhaA4Html(Object.assign({}, cfg, { fim: 1 }))); d.close();
+    const paginaPx = d.body.appendChild(Object.assign(d.createElement('div'), { style:'position:absolute;visibility:hidden;height:277mm;width:1px;' })).offsetHeight;
+    const fim = d.querySelector('.fim'), linha = d.querySelector('.fim .linha');
+    const linhaPx = linha.getBoundingClientRect().height || 24;
+    const margemFim = parseFloat(iframe.contentWindow.getComputedStyle(fim).marginTop) || 0;
+    const usado = fim.getBoundingClientRect().top + iframe.contentWindow.scrollY - margemFim;  // altura do conteúdo sem as linhas
+    const seguranca = linhaPx * 1.5;                                                              // folga para não virar a página
+    const sobra = paginaPx - usado - margemFim - seguranca;
+    quantas = Math.max(0, Math.min(desejadas, Math.floor(sobra / linhaPx)));
+  }catch(e){ quantas = 0; }
+  iframe.remove();
+  return folhaA4Html(Object.assign({}, cfg, { fim: quantas }));
+}
 function imprimirFolhaA4(cfg){
   const iframe = document.createElement('iframe');
   iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
   document.body.appendChild(iframe);
   const doc = iframe.contentWindow.document;
-  doc.open(); doc.write(folhaA4Html(cfg)); doc.close();
+  doc.open(); doc.write(folhaA4HtmlFinal(cfg)); doc.close();
   setTimeout(()=>{
     try{ iframe.contentWindow.focus(); iframe.contentWindow.print(); }catch(e){ showToast('Não consegui abrir a impressão.'); }
     setTimeout(()=>{ iframe.remove(); }, 60000);
@@ -5662,4 +5692,4 @@ async function startAppAfterAuth(){
 </body>
 </html>
 
-        
+                                                                                                                       
