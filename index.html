@@ -415,6 +415,24 @@
     .brand h1{font-size:16px;}
     .today{display:none;}
   }
+  .rasc-card{background:#fff;border:1px solid var(--paper-2);border-radius:12px;padding:10px;margin-bottom:10px;}
+  .rasc-card.sel{border-color:var(--sage);box-shadow:0 0 0 2px rgba(110,143,92,.25);}
+  .rasc-top{display:flex;align-items:center;gap:8px;margin-bottom:8px;}
+  .rasc-top select{flex:1;min-width:0;}
+  .rasc-top select.needs-review{border-color:var(--corn);background:#FDF6E3;}
+  .rasc-send{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;white-space:nowrap;}
+  .rasc-send input{width:20px;height:20px;}
+  .rasc-orig{font-size:11px;color:var(--wood-light);margin:0 0 6px;}
+  .rasc-item{margin-bottom:6px;}
+  .rasc-item.aviso{background:#FDF1D6;border-radius:6px;padding:6px;}
+  .rasc-lido{font-size:10.5px;color:#8A6416;margin-bottom:3px;}
+  .rasc-item-linha{display:flex;gap:4px;align-items:center;}
+  .rasc-item-linha select{flex:2;min-width:0;font-size:12px;}
+  .rasc-item-linha input{flex:1;min-width:0;font-size:12px;max-width:80px;}
+  .rasc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:13px;}
+  .rasc-chip{font-size:11px;font-weight:700;border-radius:20px;padding:3px 9px;}
+  .rasc-chip.ok{background:#DDEBD3;color:#3E6B2B;} .rasc-chip.falta{background:#FBE3C8;color:#8A4A10;}
+  .rasc-bar{position:sticky;bottom:0;background:var(--paper);padding:10px 0;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--paper-2);}
 </style>
 </head>
 <body>
@@ -453,6 +471,10 @@
     <button data-tab="pedidos">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
       Pedidos
+    </button>
+    <button data-tab="rascunho">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+      Rascunho
     </button>
     <button data-tab="fornecedores">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><path d="M16 8h4l3 3v5h-7V8Z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
@@ -1863,6 +1885,7 @@ function render(){
   if(activeTab==='clientes') main.innerHTML = renderClientes();
   if(activeTab==='produtos') main.innerHTML = renderProdutos();
   if(activeTab==='pedidos') main.innerHTML = renderPedidos();
+  if(activeTab==='rascunho') main.innerHTML = renderRascunho();
   if(activeTab==='fornecedores') main.innerHTML = renderFornecedores();
   if(activeTab==='compras') main.innerHTML = renderCompras();
   if(activeTab==='caixas') main.innerHTML = renderCaixas();
@@ -3280,8 +3303,311 @@ function escapeAttr(s){ return escapeHtml(s); }
 
 // ---------- MODALS ----------
 
+
+// ---------- RASCUNHO: confere as mensagens do grupo antes de mandar para Pedidos ----------
+let rascunhos = [];
+let rascunhoSel = new Set();
+let rascunhoTimer = null;
+async function loadRascunhos(){ try{ rascunhos = (await safeGet('ceasa_rascunhos')) || []; }catch(e){ rascunhos = []; } }
+function saveRascunhos(){
+  clearTimeout(rascunhoTimer);
+  rascunhoTimer = setTimeout(()=>{ safeSet('ceasa_rascunhos', rascunhos); }, 250);
+}
+const STOP_RASC = new Set(['de','do','da','dos','das','e','x','com','para','a','o','as','os','no','na']);
+function extrairItemRascunho(original){
+  const texto = original.replace(/½/g,' 0.5 ').replace(/¼/g,' 0.25 ');
+  const palavras = normalizeSearch(texto).split(/\s+/).filter(Boolean);
+  const nums = [];
+  palavras.forEach((w,idx)=>{ const n = parseNumeroTexto(w); if(n!==undefined) nums.push({idx, valor:n}); });
+  let unidade = '', unidadeIdx = -1;
+  palavras.forEach((w,idx)=>{ if(UNIDADE_PALAVRAS[w]){ unidade = UNIDADE_PALAVRAS[w]; unidadeIdx = idx; } });
+  let qtd = 1, preco = null;
+  if(nums.length===1) qtd = nums[0].valor;
+  else if(nums.length>=2){ qtd = nums[0].valor; preco = nums[nums.length-1].valor; }
+  const busca = palavras.filter((w,idx)=> !nums.some(n=>n.idx===idx) && idx!==unidadeIdx && !['r$','rs','reais','real'].includes(w)).join(' ');
+  return { qtd, preco, unidade, busca };
+}
+function acharProdutoRascunho(busca, unidade){
+  const norm = normalizeSearch(busca).trim();
+  if(!norm) return { produto:null, incerto:false };
+  const preferirUnidade = (p)=>{
+    if(!p || !unidade) return p;
+    const mesmo = products.find(pp=>normalizeSearch(pp.nome)===normalizeSearch(p.nome) && pp.unidade===unidade);
+    return mesmo || p;
+  };
+  let p = encontrarProdutoPorCodigo(busca);
+  if(p) return { produto: preferirUnidade(p), incerto:false };
+  const palavras = norm.split(/\s+/).filter(w=>!STOP_RASC.has(w));
+  let melhorScore = 0, empatados = [];
+  products.forEach(pr=>{
+    const nomePalavras = normalizeSearch(pr.nome).split(/\s+/);
+    const apel = (pr.apelidos||[]).flatMap(a=>normalizeSearch(a).split(/\s+/));
+    const todas = nomePalavras.concat(apel);
+    const score = palavras.filter(w=>todas.some(t=>t===w || (w.length>=4 && (t.startsWith(w) || w.startsWith(t) && t.length>=4)))).length;
+    if(score>melhorScore){ melhorScore = score; empatados = [pr]; }
+    else if(score>0 && score===melhorScore) empatados.push(pr);
+  });
+  if(melhorScore===0) return { produto:null, incerto:false };
+  const nomesDistintos = new Set(empatados.map(x=>normalizeSearch(x.nome)));
+  if(nomesDistintos.size>1) return { produto:null, incerto:false };
+  return { produto: preferirUnidade(empatados[0]), incerto:true };
+}
+function montarItemRascunho(original){
+  const e = extrairItemRascunho(original);
+  const { produto, incerto } = acharProdutoRascunho(e.busca, e.unidade);
+  return {
+    original,
+    produtoId: produto ? produto.id : '',
+    incerto: !!incerto,
+    qtd: e.qtd,
+    precoUnit: e.preco!==null ? e.preco : (produto ? produto.preco : '')
+  };
+}
+function achaClienteRascunho(nome){
+  const norm = normalizeSearch(nome).trim();
+  if(!norm) return { cliente:null, incerto:false };
+  const exato = clients.find(c=>normalizeSearch(c.nome)===norm);
+  if(exato) return { cliente:exato, incerto:false };
+  const aprox = melhorMatchCliente(nome);
+  return { cliente: aprox, incerto: !!aprox };
+}
+function criarRascunhosDeTexto(texto){
+  let msgs = parseMensagensWhatsapp(texto);
+  if(!msgs.some(m=>m.comCabecalho)){
+    msgs = texto.split(/\r?\n\s*\r?\n/).map(b=>({ hora:'', comCabecalho:true, linhas:b.split(/\r?\n/).map(l=>l.trim()).filter(Boolean) })).filter(m=>m.linhas.length);
+  }
+  const novos = [];
+  msgs.forEach(m=>{
+    let nome = '', linhas = m.linhas.slice();
+    if(m.comCabecalho && linhas.length && !/^\s*[\d½¼]/.test(linhas[0])){ nome = linhas[0]; linhas = linhas.slice(1); }
+    if(linhas.length===0 && !nome) return;
+    const c = achaClienteRascunho(nome);
+    novos.push({
+      id: uid(), nomeOriginal: nome, hora: m.hora||'',
+      clienteId: c.cliente ? c.cliente.id : '', clienteIncerto: c.incerto,
+      itens: linhas.map(montarItemRascunho), criadoEm: Date.now()
+    });
+  });
+  return novos;
+}
+function rascunhoAssinatura(r){ return normalizeSearch(r.nomeOriginal)+'|'+r.itens.map(i=>normalizeSearch(i.original)).join('|'); }
+function rascunhoFaltas(r){
+  const f = [];
+  if(!r.clienteId) f.push('cliente');
+  const validos = r.itens.filter(i=>i.produtoId && Number(i.qtd)>0);
+  if(r.itens.length===0 || validos.length===0) f.push('itens');
+  else if(validos.length < r.itens.length) f.push((r.itens.length-validos.length)+' item sem produto');
+  return f;
+}
+function rascunhoPrecisaConferir(r){ return !!r.clienteIncerto || r.itens.some(i=>i.incerto); }
+function rascunhoChip(r){
+  const f = rascunhoFaltas(r);
+  if(f.length) return { cls:'falta', txt:'Falta: '+f.join(', ') };
+  if(rascunhoPrecisaConferir(r)) return { cls:'falta', txt:'Confira os ⚠️ antes de enviar' };
+  return { cls:'ok', txt:'Pronto para enviar' };
+}
+function rascunhoTotal(r){ return r.itens.filter(i=>i.produtoId).reduce((s,i)=>s+(Number(i.qtd)||0)*(Number(i.precoUnit)||0),0); }
+function rascunhoItemHTML(r, it, ii){
+  const aviso = !it.produtoId || it.incerto;
+  return `<div class="rasc-item ${aviso?'aviso':''}">
+    <div class="rasc-lido">${!it.produtoId ? '⚠️ não reconhecido' : (it.incerto ? '⚠️ confira o produto' : 'lido')}: «${escapeHtml(it.original)}»</div>
+    <div class="rasc-item-linha">
+      <select data-r-prod="${r.id}|${ii}">
+        <option value="">Selecione o produto...</option>
+        ${sortByName(products).map(pp=>`<option value="${pp.id}" ${it.produtoId===pp.id?'selected':''}>${escapeHtml(labelProdutoDisambiguado(pp))}</option>`).join('')}
+      </select>
+      <input type="number" step="0.01" min="0" data-r-qtd="${r.id}|${ii}" value="${it.qtd}" placeholder="qtd" onfocus="this.select()">
+      <input type="number" step="0.01" min="0" data-r-preco="${r.id}|${ii}" value="${it.precoUnit}" placeholder="preço" onfocus="this.select()">
+      <button type="button" class="icon-btn small" data-r-rmitem="${r.id}|${ii}">${ICON.trash}</button>
+    </div></div>`;
+}
+function rascunhoCardHTML(r){
+  const faltas = rascunhoFaltas(r);
+  const sel = rascunhoSel.has(r.id);
+  return `<div class="rasc-card ${sel?'sel':''}" data-rcard="${r.id}">
+    <div class="rasc-top">
+      <label class="rasc-send"><input type="checkbox" data-r-sel="${r.id}" ${sel?'checked':''}> Enviar</label>
+      <select data-r-cliente="${r.id}" class="${!r.clienteId || r.clienteIncerto ? 'needs-review':''}">
+        <option value="">${r.nomeOriginal ? 'Escolher cliente (lido: "'+escapeHtml(r.nomeOriginal)+'")' : 'Escolher cliente...'}</option>
+        ${sortByName(clients).map(c=>`<option value="${c.id}" ${r.clienteId===c.id?'selected':''}>${escapeHtml(c.nome)}</option>`).join('')}
+      </select>
+      <button type="button" class="icon-btn" data-r-del="${r.id}" title="Excluir do rascunho">${ICON.trash}</button>
+    </div>
+    ${r.clienteIncerto && r.clienteId ? `<div class="rasc-orig">⚠️ cliente sugerido a partir de "${escapeHtml(r.nomeOriginal)}" — confira.</div>`:''}
+    ${r.itens.map((it,ii)=>rascunhoItemHTML(r,it,ii)).join('')}
+    <button type="button" class="link-btn" data-r-additem="${r.id}" style="font-size:11px;">+ adicionar item</button>
+    <div class="rasc-foot">
+      <span class="rasc-chip ${rascunhoChip(r).cls}">${rascunhoChip(r).txt}</span>
+      <strong>${fmtMoney(rascunhoTotal(r))}</strong>
+    </div></div>`;
+}
+function rascunhoListaHTML(){
+  if(rascunhos.length===0) return emptyState('crate','Rascunho vazio','Toque em "Colar mensagens" para trazer os pedidos do grupo do WhatsApp.');
+  return rascunhos.map(rascunhoCardHTML).join('');
+}
+function rascunhoBarraHTML(){
+  const n = rascunhoSel.size;
+  return `<button class="btn primary" id="r-enviar-btn" ${n===0?'disabled':''}>Enviar ${n} para Pedidos</button>
+    <button class="btn ghost" id="r-prontos-btn" title="Só os que estão completos e sem ⚠️">Marcar prontos</button>
+    <button class="btn ghost" id="r-todos-btn">Marcar todos</button>
+    <button class="btn ghost" id="r-nenhum-btn">Desmarcar</button>`;
+}
+function renderRascunho(){
+  return `
+    <div class="list-header">
+      <h2>Rascunho${rascunhos.length?` (${rascunhos.length})`:''}</h2>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn primary" id="r-colar-btn">${ICON.plus} Colar mensagens</button>
+        ${rascunhos.length?`<button class="btn ghost" id="r-imprimir-btn">${ICON.print} Imprimir A4</button><button class="btn ghost" id="r-limpar-btn">${ICON.trash} Limpar tudo</button>`:''}
+      </div>
+    </div>
+    <p style="font-size:12px;color:var(--wood-light);margin:-6px 0 12px;">Confira cada pedido, marque <b>Enviar</b> nos que valem e mande para a aba Pedidos. O rascunho fica só neste aparelho.</p>
+    <div id="rascunho-lista">${rascunhoListaHTML()}</div>
+    ${rascunhos.length?`<div class="rasc-bar" id="rascunho-barra">${rascunhoBarraHTML()}</div>`:''}`;
+}
+function atualizarRascunhoTela(soCard){
+  const lista = document.getElementById('rascunho-lista');
+  if(!lista){ render(); return; }
+  lista.innerHTML = rascunhoListaHTML();
+  const barra = document.getElementById('rascunho-barra');
+  if(barra) barra.innerHTML = rascunhoBarraHTML();
+  bindRascunhoBarra();
+}
+function atualizarCardRascunho(id){
+  const r = rascunhos.find(x=>x.id===id);
+  const el = document.querySelector(`[data-rcard="${id}"]`);
+  if(!r || !el) return;
+  const chip = el.querySelector('.rasc-chip'), tot = el.querySelector('.rasc-foot strong');
+  const faltas = rascunhoFaltas(r);
+  const ch = rascunhoChip(r);
+  chip.className = 'rasc-chip ' + ch.cls;
+  chip.textContent = ch.txt;
+  tot.textContent = fmtMoney(rascunhoTotal(r));
+}
+function abrirColarRascunho(){
+  openModal(`
+    <h3>Colar mensagens do grupo</h3>
+    <div class="field"><label>Cole aqui as mensagens do WhatsApp</label>
+      <textarea id="r-texto" rows="10" style="width:100%;font-size:14px;" placeholder="Copie as mensagens no WhatsApp e cole aqui..."></textarea></div>
+    <p style="font-size:12px;color:var(--wood-light);">Cada mensagem vira um pedido no rascunho. Nada vai para Pedidos sem você confirmar.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="cancel-modal">Cancelar</button>
+      <button type="button" class="btn primary" id="r-adicionar-btn">Adicionar ao rascunho</button>
+    </div>`);
+  document.getElementById('cancel-modal').addEventListener('click', closeModal);
+  document.getElementById('r-adicionar-btn').addEventListener('click', ()=>{
+    const texto = document.getElementById('r-texto').value;
+    if(!texto.trim()){ showToast('Cole as mensagens primeiro.'); return; }
+    const novos = criarRascunhosDeTexto(texto);
+    const existentes = new Set(rascunhos.map(rascunhoAssinatura));
+    const unicos = novos.filter(n=>{ const a = rascunhoAssinatura(n); if(existentes.has(a)) return false; existentes.add(a); return true; });
+    rascunhos = rascunhos.concat(unicos);
+    saveRascunhos(); closeModal();
+    showToast(`${unicos.length} pedido(s) no rascunho${novos.length-unicos.length>0 ? `, ${novos.length-unicos.length} repetido(s) ignorado(s)`:''}.`, 4500);
+    render();
+  });
+}
+function abrirConfirmarEnvioRascunho(){
+  const sel = rascunhos.filter(r=>rascunhoSel.has(r.id));
+  const prontos = sel.filter(r=>rascunhoFaltas(r).length===0);
+  const naoProntos = sel.filter(r=>rascunhoFaltas(r).length>0);
+  if(sel.length===0){ showToast('Marque "Enviar" em pelo menos um pedido.'); return; }
+  const totalGeral = prontos.reduce((s,r)=>s+rascunhoTotal(r),0);
+  openModal(`
+    <h3>Enviar para Pedidos?</h3>
+    <div class="field"><label>Data dos pedidos</label><input type="date" id="r-data" value="${todayISO()}"></div>
+    ${prontos.length ? `<p style="font-size:13px;margin:8px 0 4px;"><b>${prontos.length} pedido(s) vão para Pedidos</b> (${fmtMoney(totalGeral)}):</p>
+      <ul style="font-size:13px;margin:0 0 10px 18px;">${prontos.map(r=>{ const c = clients.find(x=>x.id===r.clienteId); return `<li>${escapeHtml(c?c.nome:'?')} — ${r.itens.length} item(ns) — ${fmtMoney(rascunhoTotal(r))}</li>`; }).join('')}</ul>` : '<p style="font-size:13px;color:#8A4A10;">Nenhum dos marcados está pronto.</p>'}
+    ${naoProntos.length ? `<p style="font-size:13px;margin:8px 0 4px;color:#8A4A10;"><b>${naoProntos.length} NÃO vão</b> (falta cliente ou produto) e continuam no rascunho:</p>
+      <ul style="font-size:13px;margin:0 0 10px 18px;color:#8A4A10;">${naoProntos.map(r=>`<li>${escapeHtml(r.nomeOriginal||'(sem nome)')} — falta ${rascunhoFaltas(r).join(', ')}</li>`).join('')}</ul>` : ''}
+    <div class="modal-actions">
+      <button type="button" class="btn ghost" id="cancel-modal">Voltar</button>
+      <button type="button" class="btn primary" id="r-confirmar-btn" ${prontos.length?'':'disabled'}>Confirmar envio</button>
+    </div>`);
+  document.getElementById('cancel-modal').addEventListener('click', closeModal);
+  document.getElementById('r-confirmar-btn').addEventListener('click', async ()=>{
+    const data = document.getElementById('r-data').value || todayISO();
+    prontos.forEach(r=>{
+      const itens = r.itens.filter(i=>i.produtoId && Number(i.qtd)>0).map(i=>{
+        const pr = products.find(x=>x.id===i.produtoId);
+        return { produtoId: pr.id, produtoNome: pr.nome, unidade: pr.unidade, qtd: Number(i.qtd), precoUnit: Number(i.precoUnit)||pr.preco, separado:false };
+      });
+      orders.push({ id: uid(), clienteId: r.clienteId, data, entregue:false, statusPagamento:'pendente', formaPagamento:'', itens, valorPago:0, criadoEm: Date.now(), atualizadoEm: Date.now() });
+    });
+    const idsEnviados = new Set(prontos.map(r=>r.id));
+    rascunhos = rascunhos.filter(r=>!idsEnviados.has(r.id));
+    idsEnviados.forEach(id=>rascunhoSel.delete(id));
+    saveRascunhos();
+    await saveOrders();
+    closeModal();
+    showToast(`${prontos.length} pedido(s) enviado(s) para a aba Pedidos.`, 5000);
+    render();
+  });
+}
+function bindRascunhoBarra(){
+  const q = id=>document.getElementById(id);
+  if(q('r-enviar-btn')) q('r-enviar-btn').addEventListener('click', abrirConfirmarEnvioRascunho);
+  if(q('r-prontos-btn')) q('r-prontos-btn').addEventListener('click', ()=>{ rascunhoSel = new Set(rascunhos.filter(r=>rascunhoFaltas(r).length===0 && !rascunhoPrecisaConferir(r)).map(r=>r.id)); atualizarRascunhoTela(); });
+  if(q('r-todos-btn')) q('r-todos-btn').addEventListener('click', ()=>{ rascunhoSel = new Set(rascunhos.map(r=>r.id)); atualizarRascunhoTela(); });
+  if(q('r-nenhum-btn')) q('r-nenhum-btn').addEventListener('click', ()=>{ rascunhoSel = new Set(); atualizarRascunhoTela(); });
+}
+function bindRascunhoEvents(){
+  const lista = document.getElementById('rascunho-lista');
+  if(!lista) return;
+  const q = id=>document.getElementById(id);
+  if(q('r-colar-btn')) q('r-colar-btn').addEventListener('click', abrirColarRascunho);
+  if(q('r-imprimir-btn')) q('r-imprimir-btn').addEventListener('click', ()=>{
+    const alvo = rascunhoSel.size ? rascunhos.filter(r=>rascunhoSel.has(r.id)) : rascunhos;
+    abrirFolhaA4(alvo.map(r=>({ comCabecalho: !!r.nomeOriginal, hora: r.hora, linhas: (r.nomeOriginal?[r.nomeOriginal]:[]).concat(r.itens.map(i=>i.original)) })));
+  });
+  if(q('r-limpar-btn')) q('r-limpar-btn').addEventListener('click', ()=>{
+    if(confirm('Apagar todos os pedidos do rascunho?')){ rascunhos = []; rascunhoSel = new Set(); saveRascunhos(); render(); }
+  });
+  bindRascunhoBarra();
+  lista.addEventListener('change', (e)=>{
+    const t = e.target;
+    if(t.dataset.rSel!==undefined){
+      if(t.checked) rascunhoSel.add(t.dataset.rSel); else rascunhoSel.delete(t.dataset.rSel);
+      const card = t.closest('.rasc-card'); if(card) card.classList.toggle('sel', t.checked);
+      const barra = q('rascunho-barra'); if(barra){ barra.innerHTML = rascunhoBarraHTML(); bindRascunhoBarra(); }
+    }else if(t.dataset.rCliente!==undefined){
+      const r = rascunhos.find(x=>x.id===t.dataset.rCliente); if(!r) return;
+      r.clienteId = t.value; r.clienteIncerto = false; saveRascunhos();
+      atualizarRascunhoTela();
+    }else if(t.dataset.rProd!==undefined){
+      const [id, ii] = t.dataset.rProd.split('|'); const r = rascunhos.find(x=>x.id===id); if(!r) return;
+      const it = r.itens[Number(ii)]; const pr = products.find(x=>x.id===t.value);
+      it.produtoId = t.value; it.incerto = false;
+      if(pr && (it.precoUnit==='' || it.precoUnit===null || Number(it.precoUnit)===0)) it.precoUnit = pr.preco;
+      saveRascunhos(); atualizarRascunhoTela();
+    }
+  });
+  lista.addEventListener('input', (e)=>{
+    const t = e.target;
+    const campo = t.dataset.rQtd!==undefined ? 'qtd' : (t.dataset.rPreco!==undefined ? 'precoUnit' : null);
+    if(!campo) return;
+    const [id, ii] = (t.dataset.rQtd ?? t.dataset.rPreco).split('|');
+    const r = rascunhos.find(x=>x.id===id); if(!r) return;
+    r.itens[Number(ii)][campo] = t.value===''? '' : parseFloat(t.value);
+    saveRascunhos(); atualizarCardRascunho(id);
+  });
+  lista.addEventListener('click', (e)=>{
+    const b = e.target.closest('button'); if(!b) return;
+    if(b.dataset.rDel){
+      const r = rascunhos.find(x=>x.id===b.dataset.rDel);
+      if(r && confirm('Excluir este pedido do rascunho?')){ rascunhos = rascunhos.filter(x=>x!==r); rascunhoSel.delete(r.id); saveRascunhos(); render(); }
+    }else if(b.dataset.rRmitem){
+      const [id, ii] = b.dataset.rRmitem.split('|'); const r = rascunhos.find(x=>x.id===id);
+      if(r){ r.itens.splice(Number(ii),1); saveRascunhos(); atualizarRascunhoTela(); }
+    }else if(b.dataset.rAdditem){
+      const r = rascunhos.find(x=>x.id===b.dataset.rAdditem);
+      if(r){ r.itens.push({ original:'(item adicionado)', produtoId:'', incerto:false, qtd:1, precoUnit:'' }); saveRascunhos(); atualizarRascunhoTela(); }
+    }
+  });
+}
+
 // ---------- FOLHA A4: cola mensagens do WhatsApp e imprime em impressora comum ----------
-let folhaA4Config = { texto:'', titulo:'', fonte:'media', colunas:'2', organizar:true, hora:false, pauta:true };
+let folhaA4Config = { texto:'', titulo:'', fonte:'media', colunas:'2', organizar:true, hora:false, pauta:true, brancas:1 };
 async function carregarFolhaA4(){
   try{ const f = await safeGet('ceasa_folha_a4'); if(f) folhaA4Config = Object.assign(folhaA4Config, f); }catch(e){}
 }
@@ -3320,13 +3646,14 @@ function folhaA4Html(cfg){
   const hoje = fmtDate(new Date().toISOString().slice(0,10));
   const titulo = (cfg.titulo||'').trim() || ('Pedidos - ' + hoje);
   let corpo = '';
-  if(cfg.organizar){
-    corpo = parseMensagensWhatsapp(cfg.texto).map(m=>{
+  if(cfg.blocos || cfg.organizar){
+    corpo = (cfg.blocos || parseMensagensWhatsapp(cfg.texto)).map(m=>{
       const [primeira, ...resto] = m.linhas;
       const cab = m.comCabecalho
         ? `<div class="nome">${escapeHtml(primeira)}${cfg.hora && m.hora ? `<span class="hora">${escapeHtml(m.hora)}</span>` : ''}</div>`
         : `<div class="item">${escapeHtml(primeira)}</div>`;
-      return `<div class="msg">${cab}${resto.map(l=>`<div class="item">${escapeHtml(l)}</div>`).join('')}</div>`;
+      const brancas = Math.max(0, Math.min(5, Number(cfg.brancas)||0));
+      return `<div class="msg">${cab}${resto.map(l=>`<div class="item">${escapeHtml(l)}</div>`).join('')}${'<div class="item">&nbsp;</div>'.repeat(brancas)}</div>`;
     }).join('');
   }else{
     corpo = `<div class="bruto">${escapeHtml(cfg.texto.trim()).replace(/\n/g,'<br>')}</div>`;
@@ -3356,20 +3683,23 @@ function imprimirFolhaA4(cfg){
     setTimeout(()=>{ iframe.remove(); }, 60000);
   }, 300);
 }
-async function abrirFolhaA4(){
+async function abrirFolhaA4(blocos){
+  if(blocos && !Array.isArray(blocos)) blocos = null;
   await carregarFolhaA4();
   const c = folhaA4Config;
   openModal(`
     <h3>Folha A4 - mensagens do grupo</h3>
     <div class="field"><label>Título (opcional)</label><input id="a4-titulo" maxlength="60" value="${escapeAttr(c.titulo)}" placeholder="Pedidos - ${fmtDate(new Date().toISOString().slice(0,10))}"></div>
-    <div class="field"><label>Cole aqui as mensagens do grupo</label>
-      <textarea id="a4-texto" rows="9" style="width:100%;font-size:14px;" placeholder="Copie as mensagens no WhatsApp e cole aqui...">${escapeHtml(c.texto)}</textarea></div>
+    ${blocos ? `<p style="font-size:13px;margin-bottom:10px;"><b>${blocos.length} pedido(s) do Rascunho</b> serão impressos.</p><textarea id="a4-texto" style="display:none;"></textarea>` : `<div class="field"><label>Cole aqui as mensagens do grupo</label>
+      <textarea id="a4-texto" rows="9" style="width:100%;font-size:14px;" placeholder="Copie as mensagens no WhatsApp e cole aqui...">${escapeHtml(c.texto)}</textarea></div>`}
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
       <div class="field" style="flex:1;min-width:130px;"><label>Letra</label>
         <select id="a4-fonte"><option value="pequena">Pequena (cabem mais pedidos)</option><option value="media">Média</option><option value="grande">Grande</option><option value="enorme">Bem grande</option></select></div>
       <div class="field" style="flex:1;min-width:130px;"><label>Colunas</label>
         <select id="a4-colunas"><option value="1">1 coluna</option><option value="2">2 colunas</option><option value="3">3 colunas</option></select></div>
     </div>
+    <div class="field"><label>Linhas em branco depois de cada pedido</label>
+      <select id="a4-brancas"><option value="0">Nenhuma</option><option value="1">1 linha</option><option value="2">2 linhas</option><option value="3">3 linhas</option></select></div>
     <label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:8px;">
       <input type="checkbox" id="a4-organizar" ${c.organizar?'checked':''}> Organizar por cliente (tira data e o nome de quem enviou)
     </label>
@@ -3386,6 +3716,7 @@ async function abrirFolhaA4(){
     </div>`);
   document.getElementById('a4-fonte').value = (c.fonte==='normal' ? 'media' : c.fonte);
   document.getElementById('a4-colunas').value = c.colunas;
+  document.getElementById('a4-brancas').value = String(c.brancas ?? 1);
   const ler = ()=>({
     titulo: document.getElementById('a4-titulo').value,
     texto: document.getElementById('a4-texto').value,
@@ -3393,15 +3724,16 @@ async function abrirFolhaA4(){
     colunas: document.getElementById('a4-colunas').value,
     organizar: document.getElementById('a4-organizar').checked,
     hora: document.getElementById('a4-hora').checked,
-    pauta: document.getElementById('a4-pauta').checked
+    pauta: document.getElementById('a4-pauta').checked,
+    brancas: Number(document.getElementById('a4-brancas').value)
   });
-  const salvar = async ()=>{ folhaA4Config = ler(); await safeSet('ceasa_folha_a4', folhaA4Config); };
+  const salvar = async ()=>{ const novo = ler(); if(blocos) novo.texto = folhaA4Config.texto; folhaA4Config = novo; await safeSet('ceasa_folha_a4', folhaA4Config); };
   document.getElementById('cancel-modal').addEventListener('click', async ()=>{ await salvar(); closeModal(); });
   document.getElementById('a4-limpar-btn').addEventListener('click', ()=>{ document.getElementById('a4-texto').value=''; });
   document.getElementById('a4-imprimir-btn').addEventListener('click', async ()=>{
     await salvar();
-    if(!folhaA4Config.texto.trim()){ showToast('Cole as mensagens primeiro.'); return; }
-    imprimirFolhaA4(folhaA4Config);
+    if(!blocos && !folhaA4Config.texto.trim()){ showToast('Cole as mensagens primeiro.'); return; }
+    imprimirFolhaA4(blocos ? Object.assign({}, folhaA4Config, { blocos, organizar:true }) : folhaA4Config);
   });
 }
 
@@ -3680,6 +4012,7 @@ document.getElementById('tabs').addEventListener('click', (e)=>{
 
 // ---------- CONTENT EVENTS (delegated per render) ----------
 function attachContentEvents(){
+  bindRascunhoEvents();
   // CLIENTES
   const addCliente = document.getElementById('add-cliente-btn');
   if(addCliente) addCliente.addEventListener('click', ()=>{ openModal(clienteFormHTML(null)); bindClienteForm(null); });
@@ -5281,6 +5614,7 @@ async function startAppAfterAuth(){
   setStorageModeNote();
   render();
   await loadAll();
+  await loadRascunhos();
   await loadDeletePassword();
   render();
   tryAutoReconnectPrinter();
@@ -5323,3 +5657,4 @@ async function startAppAfterAuth(){
 </body>
 </html>
 
+  
